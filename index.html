@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>圓形指針與跳字時鐘</title>
+    <!-- 引入 Tailwind CSS 以實現響應式與現代化排版 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts 提升數字與中文字體質感 -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            background-color: #ffffff; /* 強制設定背景為純白色 */
+            color: #1e293b;
+        }
+        /* 等寬數字，避免跳字時鐘每秒跳動時產生寬度抖動 */
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+    </style>
+</head>
+<body class="bg-white min-h-screen flex flex-col items-center justify-center p-4 sm:p-8 select-none">
+
+    <!-- 主容器 -->
+    <main class="w-full max-w-md flex flex-col items-center justify-center space-y-8">
+        
+        <!-- 圓形行針鐘面區域 (使用 SVG 確保在任何解析度下皆完美銳利) -->
+        <div class="relative w-64 h-64 sm:w-80 sm:h-80 flex items-center justify-center">
+            <!-- 外層柔和陰影裝飾圓環 -->
+            <div class="absolute inset-0 rounded-full shadow-[0_10px_40px_-10px_rgba(0,0,0,0.08)] border border-slate-100 bg-white"></div>
+            
+            <!-- SVG 鐘面 -->
+            <svg id="analog-clock" class="relative w-full h-full z-10" viewBox="0 0 240 240">
+                <!-- 鐘面底盤 -->
+                <circle cx="120" cy="120" r="110" fill="#ffffff" stroke="#f1f5f9" stroke-width="2" />
+                
+                <!-- 刻度與數字群組 (將由 JavaScript 動態精準生成) -->
+                <g id="clock-markers"></g>
+                
+                <!-- 時針 (Hour Hand) -->
+                <g id="hour-hand" transform="rotate(0 120 120)">
+                    <line x1="120" y1="132" x2="120" y2="68" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" />
+                </g>
+                
+                <!-- 分針 (Minute Hand) -->
+                <g id="minute-hand" transform="rotate(0 120 120)">
+                    <line x1="120" y1="138" x2="120" y2="42" stroke="#334155" stroke-width="3.5" stroke-linecap="round" />
+                </g>
+                
+                <!-- 秒針 (Second Hand) -->
+                <g id="second-hand" transform="rotate(0 120 120)">
+                    <!-- 秒針主體與尾端配重 -->
+                    <line x1="120" y1="145" x2="120" y2="32" stroke="#ef4444" stroke-width="1.8" stroke-linecap="round" />
+                    <circle cx="120" cy="145" r="2.5" fill="#ef4444" />
+                </g>
+                
+                <!-- 中心軸心蓋 -->
+                <circle cx="120" cy="120" r="5" fill="#0f172a" />
+                <circle cx="120" cy="120" r="2" fill="#ef4444" />
+            </svg>
+        </div>
+
+        <!-- 資訊顯示卡片區 (年月日 & 跳字時間) -->
+        <div class="w-full flex flex-col items-center text-center space-y-3 bg-slate-50/70 border border-slate-100 rounded-3xl p-6 shadow-sm">
+            
+            <!-- 當日年月日與星期顯示 -->
+            <div id="date-display" class="text-base sm:text-lg font-medium text-slate-500 tracking-wider">
+                載入日期中...
+            </div>
+
+            <!-- 跳字電子時間顯示 -->
+            <div class="flex items-baseline justify-center space-x-1 text-slate-900">
+                <span id="digital-hours" class="text-5xl sm:text-6xl font-bold tracking-tight tabular-nums">00</span>
+                <span id="colon-1" class="text-4xl sm:text-5xl font-light text-slate-400 animate-pulse">:</span>
+                <span id="digital-minutes" class="text-5xl sm:text-6xl font-bold tracking-tight tabular-nums">00</span>
+                <span id="colon-2" class="text-4xl sm:text-5xl font-light text-slate-400 animate-pulse">:</span>
+                <span id="digital-seconds" class="text-5xl sm:text-6xl font-bold tracking-tight text-slate-900 tabular-nums">00</span>
+            </div>
+
+            <!-- 時制切換按鈕 (24小時制 / 12小時制) -->
+            <div class="pt-2">
+                <button id="toggle-format-btn" class="px-4 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 bg-white hover:bg-slate-100 border border-slate-200 rounded-full transition-colors duration-200 shadow-2xs cursor-pointer">
+                    24 小時制
+                </button>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        /**
+         * 初始化與主控邏輯
+         */
+        document.addEventListener('DOMContentLoaded', () => {
+            const markersGroup = document.getElementById('clock-markers');
+            const hourHand = document.getElementById('hour-hand');
+            const minuteHand = document.getElementById('minute-hand');
+            const secondHand = document.getElementById('second-hand');
+            
+            const dateDisplay = document.getElementById('date-display');
+            const digitalHours = document.getElementById('digital-hours');
+            const digitalMinutes = document.getElementById('digital-minutes');
+            const digitalSeconds = document.getElementById('digital-seconds');
+            const toggleFormatBtn = document.getElementById('toggle-format-btn');
+
+            let is24HourFormat = true; // 預設使用 24 小時制
+            const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+            /**
+             * 1. 繪製鐘面 60 個刻度與 1~12 小時數字
+             */
+            function buildClockFace() {
+                const svgNS = "http://www.w3.org/2000/svg";
+                const center = 120;
+                const outerRadius = 102;
+
+                for (let i = 0; i < 60; i++) {
+                    const angleDeg = i * 6;
+                    const angleRad = (angleDeg - 90) * (Math.PI / 180);
+                    const isHourMark = i % 5 === 0;
+
+                    // 繪製刻度線
+                    const innerRadius = isHourMark ? 92 : 97;
+                    const x1 = center + innerRadius * Math.cos(angleRad);
+                    const y1 = center + innerRadius * Math.sin(angleRad);
+                    const x2 = center + outerRadius * Math.cos(angleRad);
+                    const y2 = center + outerRadius * Math.sin(angleRad);
+
+                    const tick = document.createElementNS(svgNS, "line");
+                    tick.setAttribute("x1", x1);
+                    tick.setAttribute("y1", y1);
+                    tick.setAttribute("x2", x2);
+                    tick.setAttribute("y2", y2);
+                    tick.setAttribute("stroke", isHourMark ? "#1e293b" : "#cbd5e1");
+                    tick.setAttribute("stroke-width", isHourMark ? "2.5" : "1.2");
+                    tick.setAttribute("stroke-linecap", "round");
+                    markersGroup.appendChild(tick);
+
+                    // 繪製整點數字 (1 - 12)
+                    if (isHourMark) {
+                        const hourNum = i === 0 ? 12 : i / 5;
+                        const textRadius = 78;
+                        const tx = center + textRadius * Math.cos(angleRad);
+                        const ty = center + textRadius * Math.sin(angleRad);
+
+                        const text = document.createElementNS(svgNS, "text");
+                        text.setAttribute("x", tx);
+                        text.setAttribute("y", ty);
+                        text.setAttribute("text-anchor", "middle");
+                        text.setAttribute("dominant-baseline", "central");
+                        text.setAttribute("fill", "#334155");
+                        text.setAttribute("font-size", "13");
+                        text.setAttribute("font-weight", "600");
+                        text.textContent = hourNum;
+                        markersGroup.appendChild(text);
+                    }
+                }
+            }
+
+            /**
+             * 2. 補零輔助函式
+             */
+            function padZero(num) {
+                return num.toString().padStart(2, '0');
+            }
+
+            /**
+             * 3. 更新指針角度、年月日與跳字時間
+             */
+            function updateClock() {
+                try {
+                    const now = new Date();
+                    
+                    // 取得時間資訊
+                    const year = now.getFullYear();
+                    const month = padZero(now.getMonth() + 1);
+                    const day = padZero(now.getDate());
+                    const weekday = weekdays[now.getDay()];
+
+                    const hours = now.getHours();
+                    const minutes = now.getMinutes();
+                    const seconds = now.getSeconds();
+
+                    // 計算指針角度（秒針改為逐格跳動，分針與時針保持精準比例移動）
+                    const secondDeg = seconds * 6;
+                    const minuteDeg = (minutes + seconds / 60) * 6;
+                    const hourDeg = ((hours % 12) + minutes / 60 + seconds / 3600) * 30;
+
+                    // 套用旋轉變換至 SVG 指針
+                    secondHand.setAttribute('transform', `rotate(${secondDeg} 120 120)`);
+                    minuteHand.setAttribute('transform', `rotate(${minuteDeg} 120 120)`);
+                    hourHand.setAttribute('transform', `rotate(${hourDeg} 120 120)`);
+
+                    // 更新年月日與星期顯示
+                    dateDisplay.textContent = `${year}年${month}月${day}日 · ${weekday}`;
+
+                    // 處理跳字時鐘的時制顯示
+                    let displayHour = hours;
+                    let periodLabel = '';
+                    if (!is24HourFormat) {
+                        periodLabel = hours >= 12 ? ' PM' : ' AM';
+                        displayHour = hours % 12 || 12;
+                    }
+
+                    digitalHours.textContent = padZero(displayHour);
+                    digitalMinutes.textContent = padZero(minutes);
+                    digitalSeconds.textContent = padZero(seconds);
+
+                    // 若為 12 小時制，更新按鈕文字提示目前狀態與 AM/PM
+                    if (!is24HourFormat) {
+                        toggleFormatBtn.textContent = `12 小時制 (${periodLabel.trim()})`;
+                    } else {
+                        toggleFormatBtn.textContent = '24 小時制';
+                    }
+
+                } catch (error) {
+                    console.error("更新時間時發生錯誤:", error);
+                }
+
+                // 使用 requestAnimationFrame 保持每秒 60 幀的流暢指針動畫
+                requestAnimationFrame(updateClock);
+            }
+
+            // 綁定時制切換按鈕事件
+            toggleFormatBtn.addEventListener('click', () => {
+                is24HourFormat = !is24HourFormat;
+            });
+
+            // 啟動時鐘
+            buildClockFace();
+            requestAnimationFrame(updateClock);
+        });
+    </script>
+</body>
+</html>
